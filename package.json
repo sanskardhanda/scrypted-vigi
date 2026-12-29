@@ -1,6 +1,6 @@
 {
   "name": "@metalbiker/scrypted-vigi",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TP-Link VIGI two-way audio, motion events, and camera controls for Scrypted",
   "main": "src/main.ts",
   "scripts": {
@@ -41,9 +41,9 @@
     "@scrypted/sdk": "latest"
   },
   "devDependencies": {
-    "@types/node": "^20.10.8",
+    "@types/node": "^20.19.43",
     "ts-node": "^10.9.2",
-    "typescript": "^5.4.5"
+    "typescript": "^5.9.3"
   },
   "overrides": {
     "adm-zip": "^0.6.3",
