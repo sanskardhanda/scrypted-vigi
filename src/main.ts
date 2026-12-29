@@ -1,95 +1,168 @@
 import sdk, { DeviceProvider, FFmpegInput, Intercom, MediaObject, MixinProvider, ScryptedDeviceBase, ScryptedDeviceType, ScryptedInterface, ScryptedMimeTypes, Setting, Settings, SettingValue, VideoCamera, WritableDeviceState } from '@scrypted/sdk';
 import { SettingsMixinDeviceBase } from '@scrypted/sdk/settings-mixin';
 import { StorageSettings } from '@scrypted/sdk/storage-settings';
-import { startPcmaRtpForwarder, AudioForwarder } from './audio-forwarder';
-import { MpegTSWriter, StreamTypePCMATapo } from './mpegts-writer';
-import { VigiApi } from './vigi-api';
+import { startPcmaRtpForwarder } from './audio-forwarder';
+import { audioSendModes, normalizeAudioSendMode } from './pcma-backchannel';
+import { detectConnectionSettings, formatAudioStatistics, getIntercomMixinInterfaces, normalizeChannel, resolveConnectionSettings, withTimeout } from './settings-utils';
+import { TalkSession } from './talk-session';
+import { VigiApi, normalizeTalkMode } from './vigi-api';
+import { VigiError } from './vigi-error';
 
 class VigiIntercomMixin extends SettingsMixinDeviceBase<VideoCamera & Settings> implements Intercom {
-    private client?: Promise<VigiApi>;
-    private forwarder?: AudioForwarder;
+    private operation = Promise.resolve();
+    private connectAborts = new Set<AbortController>();
+    private disposed = false;
+    private session = new TalkSession(this.console, {
+        connect: VigiApi.connect,
+        startForwarder: startPcmaRtpForwarder,
+        getFFmpegPath: () => sdk.mediaManager.getFFmpegPath(),
+        onStatistics: statistics => this.console.log(formatAudioStatistics(statistics)),
+    });
 
     storageSettings = new StorageSettings(this, {
         host: {
+            subgroup: 'Connection',
             title: 'Host',
             placeholder: 'Use camera IP',
             description: 'Optional override. Leave empty to use the mixed camera IP, host, address, or RTSP URL host.',
         },
         username: {
+            subgroup: 'Connection',
             title: 'Username',
             placeholder: 'Use camera username',
             description: 'Optional override. VIGI two-way audio currently requires this to resolve to admin.',
         },
         password: {
+            subgroup: 'Connection',
             title: 'Admin Password',
             type: 'password',
             placeholder: 'Use camera password',
             description: 'Optional override. Leave empty to use the mixed camera password.',
         },
         port: {
+            subgroup: 'Connection',
             title: 'Port',
             type: 'number',
             defaultValue: 8800,
+            range: [1, 65535],
             description: 'The VIGI stream service port.',
         },
+        talkMode: {
+            subgroup: 'Talkback',
+            title: 'Talk Mode',
+            choices: ['aec', 'half_duplex'],
+            defaultValue: 'aec',
+            description: 'aec enables acoustic echo cancellation. Use half_duplex for one-way-at-a-time talkback.',
+        },
+        audioSendMode: {
+            subgroup: 'Talkback',
+            title: 'Audio Sending',
+            choices: [audioSendModes.paced64, audioSendModes.paced],
+            defaultValue: audioSendModes.paced64,
+            mapGet: normalizeAudioSendMode,
+            mapPut: (_oldValue, value) => normalizeAudioSendMode(value),
+            description: 'Choose paced 512-sample (64 ms, default) or 1024-sample (128 ms) frames. Independent of Talk Mode. Restart talkback after changing.',
+        },
         channel: {
+            subgroup: 'Connection',
             title: 'Channel',
             type: 'number',
             defaultValue: 0,
+            range: [0, 256],
             description: 'Camera channel. Most standalone VIGI cameras use 0.',
         },
     });
 
-    async startIntercom(media: MediaObject): Promise<void> {
-        const ffmpegInput = await sdk.mediaManager.convertMediaObjectToJSON<FFmpegInput>(media, ScryptedMimeTypes.FFmpegInput);
-        await this.stopIntercom();
-
-        const { host, username, password, port } = await this.getConnectionSettings();
-        if (username !== 'admin')
-            throw new Error('VIGI two-way audio currently requires the admin account.');
-
-        this.client = VigiApi.connect({
-            host,
-            port,
-            username,
-            password,
-        });
-
-        const client = await this.client;
-        client.processMessages().catch(e => this.console.error('VIGI message processing stopped:', e));
-        const mpegts = await client.startMpegTsBackchannel();
-
-        const writer = new MpegTSWriter();
-        writer.addPES(68, StreamTypePCMATapo);
-        writer.writePAT();
-        writer.writePMT();
-        mpegts.write(writer.resetBytes());
-
-        this.forwarder = await startPcmaRtpForwarder(this.console, ffmpegInput, rtp => {
-            const payload = rtp.subarray(12);
-            if (!payload.length)
-                return;
-
-            writer.writePES(68, 192, payload);
-            mpegts.write(writer.resetBytes());
-        });
-
-        this.forwarder.killPromise.finally(() => client.close());
-        client.stream.on('close', () => this.forwarder?.kill());
+    startIntercom(media: MediaObject): Promise<void> {
+        if (this.disposed)
+            return Promise.reject(new VigiError('The VIGI Two Way Audio mixin has been released.', 'config'));
+        // Scrypted/HomeKit can issue start and stop close together. Serialize
+        // them so an older client or forwarder is never left running. The
+        // abort controller lets a queued stop cancel a connect that is still
+        // waiting for a silent camera.
+        const controller = new AbortController();
+        this.connectAborts.add(controller);
+        const result = this.serialize(() => this.startIntercomInternal(media, controller.signal));
+        result.finally(() => this.connectAborts.delete(controller)).catch(() => undefined);
+        return result;
     }
 
-    async stopIntercom(): Promise<void> {
-        const forwarder = this.forwarder;
-        this.forwarder = undefined;
-        forwarder?.kill();
+    private serialize<T>(action: () => Promise<T>): Promise<T> {
+        const result = this.operation.then(action, action);
+        this.operation = result.then(() => undefined, () => undefined);
+        return result;
+    }
 
-        const clientPromise = this.client;
-        this.client = undefined;
-        const client = await clientPromise?.catch(() => undefined);
-        client?.close();
+    private async startIntercomInternal(media: MediaObject, signal: AbortSignal): Promise<void> {
+        if (signal.aborted)
+            throw new VigiError('VIGI connection aborted.', 'config', { retryable: false });
+        // Release the old microphone/session before any potentially slow SDK
+        // work. Cancelled queued starts must not invoke that work at all.
+        await this.session.stop();
+        if (signal.aborted)
+            throw new VigiError('VIGI connection aborted.', 'config', { retryable: false });
+        let ffmpegInput: FFmpegInput;
+        try {
+            // The SDK conversion itself cannot be cancelled, but stop must
+            // not wait for it. Ignore its eventual result after abort.
+            ffmpegInput = await withTimeout(
+                sdk.mediaManager.convertMediaObjectToJSON<FFmpegInput>(media, ScryptedMimeTypes.FFmpegInput),
+                10_000,
+                'Timed out converting the Scrypted intercom media to an FFmpeg input.',
+                signal,
+            );
+        }
+        catch (e) {
+            throw new VigiError(
+                'Could not convert the Scrypted intercom media to an FFmpeg input: '
+                + (e instanceof Error ? e.message : String(e)),
+                'config',
+            );
+        }
+        if (signal.aborted)
+            throw new VigiError('VIGI connection aborted.', 'config', { retryable: false });
+        const connection = await this.getConnectionSettings(signal);
+        if (signal.aborted)
+            throw new VigiError('VIGI connection aborted.', 'config', { retryable: false });
+        if (connection.username !== 'admin')
+            throw new VigiError('VIGI two-way audio currently requires the admin account.', 'config');
+
+        const mode = normalizeTalkMode(this.storageSettings.values.talkMode);
+        const audioSendMode = normalizeAudioSendMode(this.storageSettings.values.audioSendMode);
+        const channel = normalizeChannel(this.storageSettings.values.channel);
+        await this.session.start({
+            ffmpegInput,
+            connection,
+            mode,
+            audioSendMode,
+            channel,
+            signal,
+        });
+        this.console.log(`VIGI Two Way Audio started: ${mode}, ${audioSendMode}.`);
+    }
+
+    stopIntercom(): Promise<void> {
+        // Cancel a connect/talk request that is still waiting on the camera
+        // before waiting for the serialized cleanup.
+        for (const controller of this.connectAborts)
+            controller.abort();
+        this.connectAborts.clear();
+        return this.serialize(() => this.session.stop());
+    }
+
+    async dispose(): Promise<void> {
+        if (this.disposed)
+            return;
+        this.disposed = true;
+        for (const controller of this.connectAborts)
+            controller.abort();
+        this.connectAborts.clear();
+        await this.serialize(() => this.session.stop());
     }
 
     async getMixinSettings(): Promise<Setting[]> {
+        if (this.disposed)
+            return [];
         const [settings, detected] = await Promise.all([
             this.storageSettings.getSettings(),
             this.getDetectedConnectionSettings().catch(() => undefined),
@@ -113,76 +186,44 @@ class VigiIntercomMixin extends SettingsMixinDeviceBase<VideoCamera & Settings> 
         return settings;
     }
 
-    putMixinSetting(key: string, value: SettingValue): Promise<boolean | void> {
-        return this.storageSettings.putSetting(key, value);
+    async putMixinSetting(key: string, value: SettingValue): Promise<boolean | void> {
+        if (this.disposed)
+            return false;
+        const result = await this.storageSettings.putSetting(key, value);
+        // A connection change must not leave an active talk session on the
+        // previous camera/port. The next start resolves the new settings.
+        if (['host', 'username', 'password', 'port', 'channel', 'talkMode', 'audioSendMode'].includes(key))
+            await this.stopIntercom();
+        return result;
     }
 
-    private async getConnectionSettings() {
-        const detected = await this.getDetectedConnectionSettings();
+    private async getConnectionSettings(signal?: AbortSignal) {
+        const detected = await this.getDetectedConnectionSettings(signal);
 
-        const host = this.storageSettings.values.host?.toString() || detected.host;
-        const username = this.storageSettings.values.username?.toString() || detected.username || 'admin';
-        const password = this.storageSettings.values.password?.toString() || detected.password;
-        const portValue = this.storageSettings.values.port;
-        const port = typeof portValue === 'number' ? portValue : parseInt(portValue?.toString() || '8800', 10);
-
-        if (!host)
-            throw new Error('VIGI host is not configured and could not be detected from the camera settings.');
-        if (!password)
-            throw new Error('VIGI admin password is not configured and could not be detected from the camera settings.');
-
-        return {
-            host,
-            username,
-            password,
-            port: Number.isFinite(port) ? port : 8800,
-        };
+        return resolveConnectionSettings({
+            host: this.storageSettings.values.host,
+            username: this.storageSettings.values.username,
+            password: this.storageSettings.values.password,
+            port: this.storageSettings.values.port,
+        }, detected);
     }
 
-    private async getDetectedConnectionSettings() {
-        const cameraSettings = await this.mixinDevice.getSettings();
-        const getValue = (...keys: string[]) => {
-            for (const key of keys) {
-                const value = cameraSettings.find(s => s.key === key)?.value?.toString();
-                if (value)
-                    return value;
-            }
-        };
-
-        const rtspUrl = getValue('url', 'rtspUrl', 'rtspUrlOverride')
-            || (cameraSettings.find(s => s.key === 'urls')?.value as string[] | undefined)?.find(url => !!url);
-
-        return {
-            host: getValue('ip', 'host', 'address') || getHostFromUrl(rtspUrl),
-            username: getValue('username'),
-            password: getValue('password'),
-        };
-    }
-}
-
-function getHostFromUrl(value?: string): string | undefined {
-    if (!value)
-        return;
-
-    try {
-        return new URL(value).hostname;
-    }
-    catch {
-        return;
+    private async getDetectedConnectionSettings(signal?: AbortSignal) {
+        // A parent camera plugin must not hang or break the talk mixin
+        // startup/UI. Explicit connection overrides still work if detection
+        // fails.
+        try {
+            return detectConnectionSettings(await withTimeout(this.mixinDevice.getSettings(), 5000, undefined, signal));
+        }
+        catch {
+            return {};
+        }
     }
 }
 
 class VigiIntercomProvider extends ScryptedDeviceBase implements MixinProvider {
     async canMixin(type: ScryptedDeviceType, interfaces: string[]): Promise<string[] | undefined> {
-        if (type !== ScryptedDeviceType.Doorbell && type !== ScryptedDeviceType.Camera)
-            return;
-        if (!interfaces.includes(ScryptedInterface.VideoCamera) || !interfaces.includes(ScryptedInterface.Settings))
-            return;
-
-        return [
-            ScryptedInterface.Intercom,
-            ScryptedInterface.Settings,
-        ];
+        return getIntercomMixinInterfaces(type, interfaces);
     }
 
     async getMixin(mixinDevice: VideoCamera & Settings, mixinDeviceInterfaces: ScryptedInterface[], mixinDeviceState: WritableDeviceState): Promise<any> {
@@ -197,6 +238,7 @@ class VigiIntercomProvider extends ScryptedDeviceBase implements MixinProvider {
     }
 
     async releaseMixin(id: string, mixinDevice: any): Promise<void> {
+        await (mixinDevice as VigiIntercomMixin).dispose();
     }
 }
 
