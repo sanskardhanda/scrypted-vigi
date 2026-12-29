@@ -42,7 +42,7 @@
   "devDependencies": {
     "@types/node": "^20.10.8",
     "ts-node": "^10.9.2",
-    "typescript": "^5.4.5"
+    "typescript": "^7.1.2"
   },
   "overrides": {
     "adm-zip": "^0.6.3",
