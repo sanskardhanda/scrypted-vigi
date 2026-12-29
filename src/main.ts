@@ -6,6 +6,7 @@ import { audioSendModes, normalizeAudioSendMode } from './pcma-backchannel';
 import { detectConnectionSettings, formatAudioStatistics, getIntercomMixinInterfaces, normalizeChannel, resolveConnectionSettings, withTimeout } from './settings-utils';
 import { TalkSession } from './talk-session';
 import { VigiApi, normalizeTalkMode } from './vigi-api';
+import { VigiCameraControlsProvider } from './camera-controls';
 import { VigiError } from './vigi-error';
 
 class VigiIntercomMixin extends SettingsMixinDeviceBase<VideoCamera & Settings> implements Intercom {
@@ -247,20 +248,32 @@ class VigiPlugin extends ScryptedDeviceBase implements DeviceProvider {
         super(nativeId);
 
         process.nextTick(() => {
-            sdk.deviceManager.onDeviceDiscovered({
-                nativeId: 'intercom',
-                type: ScryptedDeviceType.Builtin,
-                interfaces: [
-                    ScryptedInterface.MixinProvider,
-                ],
-                name: 'VIGI Two Way Audio',
-            });
+            for (const device of [
+                {
+                    nativeId: 'intercom',
+                    name: 'VIGI Two Way Audio',
+                },
+                {
+                    nativeId: 'controls',
+                    name: 'VIGI Camera Controls',
+                },
+            ]) {
+                sdk.deviceManager.onDeviceDiscovered({
+                    ...device,
+                    type: ScryptedDeviceType.Builtin,
+                    interfaces: [
+                        ScryptedInterface.MixinProvider,
+                    ],
+                });
+            }
         });
     }
 
     async getDevice(nativeId: string): Promise<any> {
         if (nativeId === 'intercom')
             return new VigiIntercomProvider('intercom');
+        if (nativeId === 'controls')
+            return new VigiCameraControlsProvider('controls');
     }
 
     async releaseDevice(id: string, nativeId: string): Promise<void> {

@@ -29,6 +29,8 @@ function createMixin(convert: () => Promise<any>, getSettings = async (): Promis
                 return { SettingsMixinDeviceBase: Base };
             if (name === '@scrypted/sdk/storage-settings')
                 return { StorageSettings };
+            if (name === './camera-controls')
+                return { VigiCameraControlsProvider: class {} };
             return localRequire(name);
         },
         process, console, Buffer, AbortController,
