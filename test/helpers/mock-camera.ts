@@ -1,6 +1,5 @@
-import crypto from 'crypto';
 import net, { AddressInfo, Socket } from 'net';
-import { parseDigestHeader } from '../../src/digest-auth';
+import { digestAuthHeader, parseDigestHeader } from '../../src/digest-auth';
 
 export interface MultipartPart {
     headers: Record<string, string>;
@@ -104,6 +103,7 @@ export interface MockConnection {
     authorized: boolean;
     authAttempts: number;
     challengeNonce?: string;
+    challengeHeader?: string;
     parts: ClientMultipartParser;
     httpBuffer: Buffer;
     requestCount: number;
@@ -342,6 +342,7 @@ export class MockCamera {
         const challenge = this.options.challenge
             || `Digest realm="vigi", qop="auth,auth-int", nonce="nonce-${connection.index}-${connection.authAttempts}", opaque="opaque"`;
         connection.challengeNonce = parseDigestHeader(challenge).nonce;
+        connection.challengeHeader = challenge;
         const body = 'nope\r\n\r\n';
         const response = Buffer.concat([
             Buffer.from([
@@ -386,17 +387,20 @@ export class MockCamera {
         if (values.nonce !== connection.challengeNonce)
             return false;
 
-        const md5 = (value: string) => crypto.createHash('md5').update(value).digest('hex');
-        const ha1 = md5(`${values.username}:${values.realm}:${this.expectedPassword}`);
-        const ha2 = md5(`POST:${values.uri}`);
-        let expected: string;
-        if (values.qop) {
-            expected = md5(`${ha1}:${values.nonce}:${values.nc}:${values.cnonce}:${values.qop}:${ha2}`);
-        }
-        else {
-            expected = md5(`${ha1}:${values.nonce}:${ha2}`);
-        }
-        return values.response === expected;
+        if (!connection.challengeHeader)
+            return false;
+        const expected = digestAuthHeader(
+            'POST',
+            values.uri,
+            connection.challengeHeader,
+            this.expectedUsername,
+            this.expectedPassword,
+            {
+                cnonce: values.cnonce,
+                nc: values.nc ? Number(values.nc) : 1,
+            },
+        );
+        return values.response === parseDigestHeader(expected).response;
     }
 }
 

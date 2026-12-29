@@ -105,8 +105,10 @@ export function withTimeout<T>(
             action();
         };
         const onAbort = () => finish(() => reject(new VigiError('VIGI connection aborted.', 'config', { retryable: false })));
+        // Keep the timer referenced. An unref'd timeout can let Node decide the
+        // event loop is idle while this promise is still pending, which cancels
+        // in-flight work and the Node 20 test runner.
         const timer = setTimeout(() => finish(() => reject(new VigiError(message, 'config'))), milliseconds);
-        timer.unref?.();
         // Observe late rejections even when timeout/abort wins the race.
         promise.then(value => finish(() => resolve(value)), error => finish(() => reject(error)));
         signal?.addEventListener('abort', onAbort, { once: true });
