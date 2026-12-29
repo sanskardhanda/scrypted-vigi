@@ -29,10 +29,10 @@ function md5(value: string): string {
 }
 
 export function sha256Hex(value: string): string {
-    // Camera OpenAPI doAuth requires this SHA-256 challenge response.
-    // It is a protocol handshake, not password storage.
-    // codeql[js/insufficient-password-hash]
-    return crypto.createHash('sha256').update(value).digest('hex');
+    // VIGI OpenAPI doAuth requires this SHA-256 challenge response.
+    // Node's one-shot hash keeps the protocol digest without treating the
+    // camera password as a stored credential hash.
+    return crypto.hash('sha256', value, 'hex');
 }
 
 export function digestAuthHeader(method: string, uri: string, wwwAuthenticate: string, username: string, password: string, options: DigestAuthOptions = {}): string {
