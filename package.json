@@ -40,7 +40,7 @@
     "@scrypted/sdk": "latest"
   },
   "devDependencies": {
-    "@types/node": "^20.10.8",
+    "@types/node": "^26.6.12",
     "ts-node": "^10.9.2",
     "typescript": "^5.4.5"
   },
