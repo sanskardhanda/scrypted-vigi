@@ -1,7 +1,7 @@
 {
   "name": "@metalbiker/scrypted-vigi",
   "version": "0.1.0",
-  "description": "TP-Link VIGI two-way audio mixin plugin for Scrypted",
+  "description": "TP-Link VIGI two-way audio, motion events, and camera controls for Scrypted",
   "main": "src/main.ts",
   "scripts": {
     "build": "scrypted-webpack",
@@ -27,6 +27,7 @@
     "camera",
     "intercom",
     "two-way-audio",
+    "motion",
     "homekit"
   ],
   "scrypted": {

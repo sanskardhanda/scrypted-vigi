@@ -296,6 +296,51 @@ export function getIntercomMixinInterfaces(type: string, interfaces: string[]): 
     ];
 }
 
+export function resolveOpenApiConnectionSettings(overrides: ConnectionOverrides, detected: DetectedConnectionSettings): ResolvedConnectionSettings {
+    const overrideHost = stringValue(overrides.host);
+    // An explicit host override may carry the OpenAPI control port. A port
+    // detected from the mixed camera's RTSP settings is not inherited.
+    const parsedOverride = overrideHost ? splitHostPort(overrideHost) : undefined;
+    const host = parsedOverride?.host ?? detected.host;
+    const username = stringValue(overrides.username) || detected.username || 'admin';
+    const password = passwordValue(overrides.password) || detected.password;
+    let port = 20443;
+    const rawPort = overrides.port;
+    if (rawPort !== undefined && rawPort !== null && rawPort.toString().trim() !== '') {
+        port = Number(rawPort);
+        if (!Number.isInteger(port) || port < 1 || port > 65535)
+            throw new VigiError('The VIGI OpenAPI port must be an integer between 1 and 65535.', 'config');
+    }
+    port = parsedOverride?.port ?? port;
+
+    if (!host)
+        throw new VigiError('VIGI host is not configured and could not be detected from the camera settings.', 'config');
+    if (!password)
+        throw new VigiError('VIGI admin password is not configured and could not be detected from the camera settings.', 'config');
+
+    return {
+        host,
+        username,
+        password,
+        port,
+    };
+}
+
+export function getControlsMixinInterfaces(type: string, interfaces: string[]): string[] | undefined {
+    if (type !== 'Doorbell' && type !== 'Camera')
+        return;
+    if (!interfaces.includes('VideoCamera') || !interfaces.includes('Settings'))
+        return;
+
+    return [
+        'MotionSensor',
+        'TamperSensor',
+        'ObjectDetector',
+        'AudioVolumeControl',
+        'Settings',
+    ];
+}
+
 export function formatAudioStatistics(statistics: AudioSendingStatistics): string {
     const sizes = (summary: AudioSendingStatistics['rtpReceived']) =>
         summary.payloadSizes.map(size => `${size.bytes}B/${size.audioMilliseconds}ms x${size.count}`).join(', ') || 'none';

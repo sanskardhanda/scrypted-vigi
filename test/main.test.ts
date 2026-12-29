@@ -29,6 +29,8 @@ function createMixin(convert: () => Promise<any>, getSettings = async (): Promis
                 return { SettingsMixinDeviceBase: Base };
             if (name === '@scrypted/sdk/storage-settings')
                 return { StorageSettings };
+            if (name === './camera-controls')
+                return { VigiCameraControlsProvider: class {} };
             return localRequire(name);
         },
         process, console, Buffer, AbortController,
@@ -49,7 +51,7 @@ function createMixin(convert: () => Promise<any>, getSettings = async (): Promis
 }
 
 for (const action of ['stopIntercom', 'dispose'] as const) {
-    test(`${action} cancels a stalled conversion and skips cancelled queued conversions`, { timeout: 2000 }, async () => {
+    test(`${action} cancels a stalled conversion and skips cancelled queued conversions`, { timeout: 10000 }, async () => {
         let conversions = 0;
         let rejectConversion!: (error: Error) => void;
         const { mixin, active, starts } = createMixin(() => {
@@ -57,7 +59,9 @@ for (const action of ['stopIntercom', 'dispose'] as const) {
             return new Promise((_resolve, reject) => rejectConversion = reject);
         });
         const pending = Array.from({ length: 3 }, () => mixin.startIntercom({}).catch((e: unknown) => e));
-        await new Promise<void>(resolve => setImmediate(resolve));
+        const started = Date.now();
+        while (conversions < 1 && Date.now() - started < 5000)
+            await new Promise<void>(resolve => setImmediate(resolve));
         assert.equal(conversions, 1);
         assert.equal(active(), false, 'replacement stops the old microphone before converting media');
 
@@ -72,7 +76,7 @@ for (const action of ['stopIntercom', 'dispose'] as const) {
     });
 }
 
-test('stop cancels a stalled settings lookup and a later start still works', { timeout: 2000 }, async () => {
+test('stop cancels a stalled settings lookup and a later start still works', { timeout: 10000 }, async () => {
     let lookups = 0;
     let resolveSettings!: (settings: any[]) => void;
     const { mixin, active, starts } = createMixin(

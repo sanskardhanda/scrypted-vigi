@@ -51,6 +51,10 @@ export function isVigiError(error: unknown): error is VigiError {
 const cameraErrorMessages: Record<number, string> = {
     [-52411]: 'The camera talk channel is already in use. End the other talk session and try again.',
     [-40401]: 'The camera rejected the login or session. Check the admin password.',
+    [-10002]: 'The camera rejected the OpenAPI session. Check the admin password.',
+    [-10003]: 'The camera does not support this OpenAPI method.',
+    [-10020]: 'The camera rejected the OpenAPI login. Check the admin password.',
+    [-10022]: 'The camera locked OpenAPI login after too many failed attempts.',
 };
 
 export function describeVigiError(error: unknown): string {

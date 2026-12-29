@@ -1,10 +1,13 @@
 # VIGI Two Way Audio for Scrypted
 
-Adds TP-Link VIGI two-way audio, also called talkback or intercom, to VIGI cameras that are already in Scrypted.
+Adds TP-Link VIGI two-way audio, motion events, speaker volume, and detection controls to VIGI cameras that are already in Scrypted.
 
-This plugin does not discover cameras, import cameras, or provide video streaming. Use Scrypted's ONVIF or RTSP plugin for video first. After the camera is working in Scrypted, enable this plugin as a mixin on that camera to add the `Intercom` interface.
+This plugin does not discover cameras, import cameras, or provide video streaming. Use Scrypted's ONVIF or RTSP plugin for video first. After the camera is working in Scrypted, enable the mixins on that camera:
 
-There is no `Add Camera` button in this plugin. That is expected. The camera comes from ONVIF or RTSP; this plugin only adds the talk button.
+- `VIGI Two Way Audio` adds the `Intercom` interface.
+- `VIGI Camera Controls` adds motion events, tamper events, smart detections, speaker and microphone volume, and the camera detection switches.
+
+There is no `Add Camera` button in this plugin. That is expected. The camera comes from ONVIF or RTSP.
 
 ## Requirements
 
@@ -12,6 +15,7 @@ There is no `Add Camera` button in this plugin. That is expected. The camera com
 - Working local video in Scrypted before this plugin is enabled.
 - The camera's local `admin` account credentials.
 - Local network access from Scrypted to the camera's VIGI stream service, normally port `8800`.
+- For camera controls and motion events, OpenAPI enabled on the camera and local access to the OpenAPI control port, normally `20443`.
 
 VIGI talkback is currently known to require the camera's `admin` account. A non-admin ONVIF or RTSP account may work for video, but it will usually not work for two-way audio.
 
@@ -70,16 +74,32 @@ Fill in the mixin settings only when auto-detection is missing something or the 
 | `Audio Sending` | Choose `512 samples / 64 ms` (default) or `1024 samples / 128 ms`. Independent of Talk Mode. Changing this stops an active talk session. |
 | `Channel` | Multi-channel devices only. Most standalone cameras should stay on `0`; channel 0 is omitted from the talk request, and non-zero values are sent. |
 
+## Camera Controls
+
+Enable OpenAPI on the camera web page under `Settings` > `Network Settings` > `OpenAPI`. Then enable the `VIGI Camera Controls` mixin on the Scrypted camera.
+
+The controls mixin uses the official VIGI OpenAPI control interface:
+
+1. Authenticate with `doAuth` on port `20443`.
+2. Read and write speaker and microphone volume.
+3. Read and write detection switches for motion, people, vehicle, tamper, line crossing, intrusion, area entry, area leave, drop and take, loitering, scene change, audio anomaly, and queue detection when the camera supports them.
+4. For each supported detection, expose the camera `sound_alarm_enabled` and `light_alarm_enabled` switches, plus sensitivity or message push when the camera reports those fields.
+5. Subscribe to `subscribeMsg` and turn camera events into Scrypted `MotionSensor`, `TamperSensor`, and `ObjectDetector` events.
+
+Leave `Host`, `Username`, and `Admin Password` blank if the mixed camera already has the correct admin account. Leave `OpenAPI Port` as `20443` unless the camera uses a mapped port. Leave `Allow Self-Signed Certificate` on unless Scrypted already trusts the camera HTTPS certificate.
+
+`Event Push` is on by default. When a detection is already enabled, the mixin turns that detection's message push on so Scrypted can receive events. HomeKit uses the motion sensor for activity and HomeKit Secure Video. Speaker volume is a Scrypted setting and `AudioVolumeControl` value.
+
 ## HomeKit
 
-This plugin adds talkback to the Scrypted camera. HomeKit still needs to expose that camera through the Scrypted HomeKit plugin.
+This plugin adds talkback and motion events to the Scrypted camera. HomeKit still needs to expose that camera through the Scrypted HomeKit plugin.
 
 If the camera is already in Apple Home before you enable this mixin:
 
-1. Enable `VIGI Two Way Audio` on the Scrypted camera.
+1. Enable `VIGI Two Way Audio` and `VIGI Camera Controls` on the Scrypted camera.
 2. Restart or reload the camera in Scrypted.
 3. Restart or reload the Scrypted HomeKit plugin.
-4. Check the camera tile in the Home app for the talk button.
+4. Check the camera tile in the Home app for the talk button and motion sensor.
 
 If the Home app still does not show talkback, remove and re-add the HomeKit accessory or bridge that contains the camera. Apple Home can cache accessory capabilities, so newly added Scrypted interfaces are not always picked up on an existing pairing.
 
@@ -117,6 +137,14 @@ These are local receive/write measurements, not measurements of when the speaker
 ### Camera returns `-52411`
 
 The camera reports that its talk channel is already in use. End other talk sessions in Apple Home, the TP-Link app, or another Scrypted mixin, then try again.
+
+### Camera controls fail with an OpenAPI error
+
+Enable OpenAPI on the camera, confirm Scrypted can reach port `20443`, and use the local `admin` account. If the mixin settings show a camera controls error, the talkback mixin can still work on port `8800`.
+
+### Motion events do not appear
+
+Confirm `VIGI Camera Controls` is enabled, OpenAPI is on, motion or smart detection is enabled on the camera, and `Event Push` plus the detection `Message Push` switch are on.
 
 ### HomeKit pairing fails
 

@@ -4,9 +4,11 @@ import {
     detectConnectionSettings,
     formatAudioStatistics,
     getHostFromUrl,
+    getControlsMixinInterfaces,
     getIntercomMixinInterfaces,
     normalizeChannel,
     resolveConnectionSettings,
+    resolveOpenApiConnectionSettings,
     splitHostPort,
     withTimeout,
 } from '../src/settings-utils';
@@ -481,6 +483,28 @@ test('getIntercomMixinInterfaces targets cameras and doorbells only', () => {
     assert.equal(getIntercomMixinInterfaces('Camera', ['Settings']), undefined);
     assert.equal(getIntercomMixinInterfaces('Light', ['VideoCamera', 'Settings']), undefined);
     assert.deepEqual(getIntercomMixinInterfaces('Camera', ['VideoCamera', 'Settings', 'Intercom']), ['Intercom', 'Settings']);
+});
+
+test('OpenAPI connection settings default to port 20443 and controls mixin interfaces', () => {
+    assert.deepEqual(resolveOpenApiConnectionSettings({}, {
+        host: '192.168.1.50',
+        username: 'admin',
+        password: 'camera-password',
+    }), {
+        host: '192.168.1.50',
+        username: 'admin',
+        password: 'camera-password',
+        port: 20443,
+    });
+    assert.equal(resolveOpenApiConnectionSettings({ host: '192.168.1.50:20443', password: 'camera-password' }, {}).port, 20443);
+    assert.deepEqual(getControlsMixinInterfaces('Camera', ['VideoCamera', 'Settings']), [
+        'MotionSensor',
+        'TamperSensor',
+        'ObjectDetector',
+        'AudioVolumeControl',
+        'Settings',
+    ]);
+    assert.equal(getControlsMixinInterfaces('Light', ['VideoCamera', 'Settings']), undefined);
 });
 
 test('formatAudioStatistics reports sizes, intervals and drops without audio data', () => {

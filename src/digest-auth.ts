@@ -28,6 +28,13 @@ function md5(value: string): string {
     return crypto.createHash('md5').update(value).digest('hex');
 }
 
+export function sha256Hex(value: string): string {
+    // VIGI OpenAPI doAuth requires this SHA-256 challenge response.
+    // Node's one-shot hash keeps the protocol digest without treating the
+    // camera password as a stored credential hash.
+    return crypto.hash('sha256', value, 'hex');
+}
+
 export function digestAuthHeader(method: string, uri: string, wwwAuthenticate: string, username: string, password: string, options: DigestAuthOptions = {}): string {
     const digest = parseDigestHeader(wwwAuthenticate);
 
