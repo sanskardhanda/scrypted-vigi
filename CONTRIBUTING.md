@@ -21,7 +21,7 @@ npm run tsc
 npm test
 ```
 
-For live testing, install the plugin in Scrypted, add the camera through ONVIF or RTSP first, then enable the `VIGI Two Way Audio` mixin on that camera.
+For live testing, install the plugin in Scrypted, add the camera through ONVIF or RTSP first, then enable the `VIGI Two Way Audio` mixin on that camera. Talk Mode (`aec` or `half_duplex`) and Audio Sending (`512 samples / 64 ms` or `1024 samples / 128 ms`) are mixin settings; restart talkback after changing them.
 
 ## Bug Reports
 

@@ -24,6 +24,19 @@ In Scrypted:
 3. Search for or paste `@metalbiker/scrypted-vigi`.
 4. Install `VIGI Two Way Audio`.
 
+## Talkback behavior
+
+The official VIGI OpenAPI talk command accepts `aec` (full-duplex with echo cancellation) and `half_duplex`. This plugin uses the camera's local stream service on port `8800` and sends G.711 A-law audio as MPEG-TS.
+
+- Incoming Scrypted audio is converted to 8 kHz mono PCMA and reassembled into 512-sample / 64 ms frames by default. A 1024-sample / 128 ms option is also available.
+- Audio is paced on an absolute schedule. Missed slots are skipped instead of sending a catch-up burst.
+- MPEG-TS continuity counters, 90 kHz PTS, MPEG-2 PSI CRC, and stuffing are preserved across PES packets.
+- The camera socket uses `TCP_NODELAY`, writes each multipart message together, and honors backpressure. Queued live audio is bounded to about one second; old whole frames are dropped if the connection stalls.
+- Stopping talkback releases the microphone immediately, then plays the newest buffered frame and a short silence tail so the last syllable is not clipped.
+- Digest authentication keeps the challenge and the authenticated request on the same TCP connection, which some firmware requires.
+- Talk start and stop are serialized so closely spaced HomeKit or Scrypted calls cannot overlap camera sessions.
+- The configured `Channel` is sent for non-zero NVR or multi-channel talkback. Channel `0` is omitted, which is the standalone-camera default.
+
 ## Recommended Setup
 
 1. Add the VIGI camera to Scrypted using the ONVIF plugin or RTSP plugin.
@@ -36,10 +49,12 @@ In Scrypted:
 8. Leave `Host`, `Username`, and `Admin Password` blank if the detected values look correct.
 9. Leave `Port` as `8800` unless your camera is behind a custom port mapping.
 10. Leave `Channel` as `0` for most standalone VIGI cameras.
+11. Leave `Talk Mode` as `aec` unless echo or one-way talkback works better as `half_duplex`.
+12. Leave `Audio Sending` as `512 samples / 64 ms` unless a camera sounds better at `1024 samples / 128 ms`.
 
 Blank settings are intentional. The mixin tries to read the IP address, username, and password from the ONVIF or RTSP camera that it is attached to. If the camera was added with the VIGI `admin` credentials, you usually do not need to enter anything again.
 
-Auto-detection looks for common camera settings such as `ip`, `host`, `address`, `url`, `rtspUrl`, `username`, and `password`. Different Scrypted camera plugins expose different setting names, so manual overrides are available when detection cannot find everything.
+Auto-detection looks for common camera settings such as `ip`, `host`, `address`, `url`, `rtspUrl`, `username`, and `password`. It tries every URL candidate and extracts `user:password@` credentials only from a URL whose host matches the selected camera. A snapshot or proxy URL cannot supply another camera's password. Different Scrypted camera plugins expose different setting names, so manual overrides are available when detection cannot find everything.
 
 ## Manual Settings
 
@@ -51,7 +66,9 @@ Fill in the mixin settings only when auto-detection is missing something or the 
 | `Username` | The existing ONVIF/RTSP camera was added with a non-admin user. Set this to `admin`. |
 | `Admin Password` | The existing ONVIF/RTSP camera password is missing, wrong, or belongs to a non-admin user. |
 | `Port` | The VIGI stream service is not reachable on `8800`. |
-| `Channel` | Multi-channel devices only. Most standalone cameras should stay on `0`. |
+| `Talk Mode` | Choose `aec` for echo cancellation or `half_duplex` for one-way-at-a-time talkback. Default: `aec`. Changing this stops an active talk session. |
+| `Audio Sending` | Choose `512 samples / 64 ms` (default) or `1024 samples / 128 ms`. Independent of Talk Mode. Changing this stops an active talk session. |
+| `Channel` | Multi-channel devices only. Most standalone cameras should stay on `0`; channel 0 is omitted from the talk request, and non-zero values are sent. |
 
 ## HomeKit
 
@@ -83,6 +100,23 @@ Open the mixin settings and manually set `Host`, `Username`, and `Admin Password
 ### Video works but talkback does not
 
 Video and talkback use different camera endpoints. Confirm that Scrypted can reach the camera on port `8800` and check the Scrypted plugin logs for the exact VIGI error.
+
+### Inspect actual RTP audio sizes and timing
+
+Open the camera's **Console**. A successful talk session logs one start line and one compact summary after talkback stops, for example:
+
+```text
+VIGI Two Way Audio started: aec, 512 samples / 64 ms.
+VIGI Two Way Audio ended: RTP [160B/20ms x250]; sent [512B/64ms x78]; mean write interval 64ms; overload drops 0 samples.
+```
+
+The RTP section reports incoming audio payload sizes, audio durations and counts. The sent section reports the reassembled PES audio sizes and counts, plus their average write interval. For 8 kHz mono PCMA, 160 bytes = 20 ms, 512 bytes = 64 ms, 1024 bytes = 128 ms. Overload drops count samples discarded from the bounded queue while the connection was blocked.
+
+These are local receive/write measurements, not measurements of when the speaker played sound. FFmpeg banners, command lines and progress output are suppressed; warnings and errors remain visible. No audio contents are logged, and complete stderr lines are assembled before redacting `user:password@` or token-like values. Lines exceeding 8 KiB are omitted rather than logging potentially sensitive fragments.
+
+### Camera returns `-52411`
+
+The camera reports that its talk channel is already in use. End other talk sessions in Apple Home, the TP-Link app, or another Scrypted mixin, then try again.
 
 ### HomeKit pairing fails
 
