@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+import { sha256Hex } from './digest-auth';
 import { VigiError } from './vigi-error';
 
 export interface OpenApiAuthenticate {
@@ -10,12 +10,8 @@ export interface OpenApiAuthenticate {
 }
 
 function hashHex(algorithm: string, value: string): string {
-    if (algorithm === 'SHA-256' || algorithm === 'SHA256') {
-        // VIGI OpenAPI doAuth requires this SHA-256 challenge response.
-        // It is a protocol handshake, not password storage.
-        // codeql[js/insufficient-password-hash]
-        return crypto.createHash('sha256').update(value).digest('hex');
-    }
+    if (algorithm === 'SHA-256' || algorithm === 'SHA256')
+        return sha256Hex(value);
     throw new VigiError(`Unsupported VIGI OpenAPI authentication algorithm: ${algorithm}.`, 'protocol');
 }
 

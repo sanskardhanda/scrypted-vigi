@@ -28,6 +28,13 @@ function md5(value: string): string {
     return crypto.createHash('md5').update(value).digest('hex');
 }
 
+export function sha256Hex(value: string): string {
+    // Camera OpenAPI doAuth requires this SHA-256 challenge response.
+    // It is a protocol handshake, not password storage.
+    // codeql[js/insufficient-password-hash]
+    return crypto.createHash('sha256').update(value).digest('hex');
+}
+
 export function digestAuthHeader(method: string, uri: string, wwwAuthenticate: string, username: string, password: string, options: DigestAuthOptions = {}): string {
     const digest = parseDigestHeader(wwwAuthenticate);
 
