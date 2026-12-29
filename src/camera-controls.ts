@@ -42,7 +42,7 @@ import {
 import { describeVigiError, VigiError } from './vigi-error';
 
 const motionHoldMilliseconds = 15_000;
-const connectionKeys = ['host', 'username', 'password', 'port'];
+const connectionKeys = ['host', 'username', 'password', 'port', 'allowSelfSignedCertificate'];
 
 interface DetectionState {
     definition: DetectionDefinition;
@@ -94,6 +94,13 @@ class VigiCameraControlsMixin extends SettingsMixinDeviceBase<VideoCamera & Sett
             type: 'boolean',
             defaultValue: true,
             description: 'Keep camera message push enabled for detections that are already on, then subscribe to motion and smart-detection events.',
+        },
+        allowSelfSignedCertificate: {
+            subgroup: 'Connection',
+            title: 'Allow Self-Signed Certificate',
+            type: 'boolean',
+            defaultValue: true,
+            description: 'VIGI OpenAPI uses the camera\'s local HTTPS certificate, which is usually self-signed. Turn this off only if the camera certificate is trusted by Scrypted.',
         },
     });
 
@@ -504,7 +511,10 @@ class VigiCameraControlsMixin extends SettingsMixinDeviceBase<VideoCamera & Sett
         if (this.client)
             return this.client;
         const connection = await this.getConnectionSettings();
-        this.client = new VigiOpenApiClient(connection);
+        this.client = new VigiOpenApiClient({
+            ...connection,
+            allowSelfSignedCertificate: this.storageSettings.values.allowSelfSignedCertificate !== false,
+        });
         return this.client;
     }
 

@@ -11,6 +11,7 @@ export interface OpenApiConnectOptions {
     username: string;
     password: string;
     requestTimeoutMilliseconds?: number;
+    allowSelfSignedCertificate?: boolean;
     transport?: OpenApiTransport;
 }
 
@@ -91,7 +92,7 @@ async function collectBody(stream: AsyncIterable<Buffer>, limit: number): Promis
     return Buffer.concat(chunks);
 }
 
-export function createHttpsOpenApiTransport(): OpenApiTransport {
+export function createHttpsOpenApiTransport(allowSelfSignedCertificate = true): OpenApiTransport {
     const request = (options: OpenApiJsonRequest, stream: boolean) => new Promise<{
         statusCode: number;
         headers: Record<string, string | string[] | undefined>;
@@ -105,7 +106,9 @@ export function createHttpsOpenApiTransport(): OpenApiTransport {
             port: options.port,
             path: options.path,
             method: 'POST',
-            rejectUnauthorized: false,
+            // VIGI cameras present a local self-signed OpenAPI certificate.
+            // Certificate checks stay on unless the mixin explicitly allows that.
+            rejectUnauthorized: !allowSelfSignedCertificate,
             servername: options.host.includes(':') ? undefined : options.host,
             headers: {
                 Accept: 'application/json',
@@ -212,7 +215,7 @@ export class VigiOpenApiClient {
 
         this.port = options.port || defaultOpenApiPort;
         this.timeoutMilliseconds = boundedTimeout(options.requestTimeoutMilliseconds, 10_000);
-        this.transport = options.transport || createHttpsOpenApiTransport();
+        this.transport = options.transport || createHttpsOpenApiTransport(options.allowSelfSignedCertificate !== false);
     }
 
     get token(): string | undefined {

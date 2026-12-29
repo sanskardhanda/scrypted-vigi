@@ -86,7 +86,7 @@ The controls mixin uses the official VIGI OpenAPI control interface:
 4. For each supported detection, expose the camera `sound_alarm_enabled` and `light_alarm_enabled` switches, plus sensitivity or message push when the camera reports those fields.
 5. Subscribe to `subscribeMsg` and turn camera events into Scrypted `MotionSensor`, `TamperSensor`, and `ObjectDetector` events.
 
-Leave `Host`, `Username`, and `Admin Password` blank if the mixed camera already has the correct admin account. Leave `OpenAPI Port` as `20443` unless the camera uses a mapped port.
+Leave `Host`, `Username`, and `Admin Password` blank if the mixed camera already has the correct admin account. Leave `OpenAPI Port` as `20443` unless the camera uses a mapped port. Leave `Allow Self-Signed Certificate` on unless Scrypted already trusts the camera HTTPS certificate.
 
 `Event Push` is on by default. When a detection is already enabled, the mixin turns that detection's message push on so Scrypted can receive events. HomeKit uses the motion sensor for activity and HomeKit Secure Video. Speaker volume is a Scrypted setting and `AudioVolumeControl` value.
 
